@@ -1,0 +1,7 @@
+[project]
+name = "owl4humans"
+version = "0.1.0"
+description = "OWL2 normalizer aimed at ontologies, made for human consumption."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = []
