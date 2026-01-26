@@ -63,9 +63,28 @@ To override the output path:
 python .\normalize-owl.py ..\Ontology\my-ontology.ttl --output ..\Ontology\my-ontology-4humans.ttl
 ```
 
+### Folder input (merge then normalize)
+
+You can also pass a folder. All `.ttl` and `.owl` files are gathered recursively and merged using `riot` into a Turtle file named after the folder (in the folder's parent directory). That merged file is then normalized.
+
+```ps1
+python .\normalize-owl.py ..\Ontology\modules
+```
+
+This:
+
+- Merges `..\Ontology\modules\**\*.ttl` and `..\Ontology\modules\**\*.owl` into `..\Ontology\modules.ttl`.
+- Writes the normalized output to `..\Ontology\modules-4humans.ttl`.
+
+To override the merged output path:
+
+```ps1
+python .\normalize-owl.py ..\Ontology\modules --output-merged ..\Ontology\temp\modules-merged.ttl
+```
+
 ### Watch mode
 
-`normalize-owl.py` can watch the input file and regenerate the pretty Turtle whenever the source changes:
+`normalize-owl.py` can watch the input path and regenerate the pretty Turtle whenever the source changes:
 
 ```ps1
 python .\normalize-owl.py ..\Ontology\my-ontology.ttl --watch
@@ -73,6 +92,8 @@ python .\normalize-owl.py ..\Ontology\my-ontology.ttl --watch
 
 - Watches the input path you provide.
 - Re-runs the conversion whenever the input file’s modification time is newer than the output’s (polling once per second).
+
+For folders, watch mode detects file changes, additions, and removals inside the folder tree and re-runs the merge + normalization step.
 
 ---
 

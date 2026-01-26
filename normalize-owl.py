@@ -9,27 +9,38 @@ import re
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Convert an OWL file to a pretty RDF/Turtle file.")
-    parser.add_argument("input", type=Path, help="The input OWL file to convert.")
+    parser.add_argument("input", type=Path, help="The input OWL file or folder to convert.")
     parser.add_argument("--output", type=Path, help="The output RDF/Turtle file to create.")
-    parser.add_argument("--watch", action="store_true", help="Watch the input file and convert it to the target file on change.")
+    parser.add_argument("--output-merged", type=Path, help="The output RDF/Turtle file to create for the merged folder. Only used if the input is a folder.")
+    parser.add_argument("--watch", action="store_true", help="Watch the input path and convert it to the target file on change.")
     args = parser.parse_args()
 
     input_path = Path(args.input)
-    if args.output is None:
-        output_path = input_path.with_name(f"{input_path.stem}-4humans.ttl")
-    else:
-        output_path = Path(args.output)
+    output_path = resolve_output_path(input_path, args.output)
 
-    if input_path.resolve() == output_path.resolve():
+    if not input_path.exists() and not args.watch:
+        print(f"Input path not found: {input_path}", file=sys.stderr)
+        return 1
+
+    if input_path.is_file() and input_path.resolve() == output_path.resolve():
         print("Output path must be different from the input path. Pass --output to override.", file=sys.stderr)
         return 1
 
+    if input_path.is_dir():
+        merged_path = merged_output_path(input_path)
+        if merged_path.resolve() == output_path.resolve():
+            print("Output path must be different from the merged folder path. Pass --output to override.", file=sys.stderr)
+            return 1
+
     if args.watch:
-        return watch_path(input_path, output_path)
+        return watch_path(input_path, output_path, args.output_merged)
 
-    return convert_owl(input_path, output_path)
+    return convert_input(input_path, output_path)
 
-def watch_path(input_path: Path, output_path: Path) -> int:
+def watch_path(input_path: Path, output_path: Path, output_merged_path: Path | None) -> int:
+    if input_path.is_dir():
+        return watch_folder(input_path, output_path, output_merged_path)
+
     while True:
         if input_path.is_file():
             input_file_modified_time = input_path.stat().st_mtime
@@ -49,6 +60,96 @@ def watch_path(input_path: Path, output_path: Path) -> int:
             print(f"Waiting for {input_path} to be created...")
             while not input_path.is_file():
                 time.sleep(1)
+
+def watch_folder(input_path: Path, output_path: Path, output_merged_path: Path | None) -> int:
+    previous_fingerprint: tuple[tuple[str, float], ...] | None = None
+
+    while True:
+        if not input_path.is_dir():
+            print(f"Waiting for {input_path} to be created...")
+            while not input_path.is_dir():
+                time.sleep(1)
+            previous_fingerprint = None
+
+        input_files = collect_input_files(input_path)
+        if not input_files:
+            print(f"No .ttl or .owl files found in {input_path}. Waiting for changes...")
+            time.sleep(1)
+            continue
+
+        fingerprint = folder_fingerprint(input_files)
+        if fingerprint == previous_fingerprint:
+            time.sleep(1)
+            continue
+
+        previous_fingerprint = fingerprint
+        if convert_input(input_path, output_path, output_merged_path) != 0:
+            print(f"Failed to convert {input_path} to {output_path}", file=sys.stderr)
+            return 1
+        print(f"Converted {input_path} to {output_path} at {time.strftime('%Y-%m-%d %H:%M:%S')}")
+        time.sleep(1)
+
+def resolve_output_path(input_path: Path, output_path: Path | None) -> Path:
+    if output_path is not None:
+        return Path(output_path)
+
+    if input_path.is_dir():
+        return input_path.with_name(f"{input_path.name}-4humans.ttl")
+
+    return input_path.with_name(f"{input_path.stem}-4humans.ttl")
+
+def merged_output_path(input_path: Path) -> Path:
+    return input_path.with_name(f"{input_path.name}.ttl")
+
+def collect_input_files(input_path: Path) -> list[Path]:
+    return sorted(
+        [
+            path for path in input_path.rglob("*")
+            if path.is_file() and path.suffix.lower() in {".ttl", ".owl"}
+        ],
+        key=lambda path: str(path).lower(),
+        reverse=True
+    )
+
+def folder_fingerprint(input_files: list[Path]) -> tuple[tuple[str, float], ...]:
+    fingerprint: list[tuple[str, float]] = []
+    for path in input_files:
+        try:
+            fingerprint.append((str(path), path.stat().st_mtime))
+        except FileNotFoundError:
+            continue
+    return tuple(fingerprint)
+
+def merge_folder(input_path: Path, merged_path: Path) -> int:
+    input_files = collect_input_files(input_path)
+    if not input_files:
+        print(f"No .ttl or .owl files found in {input_path}", file=sys.stderr)
+        return 1
+
+    if run_jena_command(
+        ["riotcmd.riot", "--formatted=turtle", *[str(path) for path in input_files]],
+        merged_path
+    ) != 0:
+        print(f"Failed to merge {input_path} into {merged_path}", file=sys.stderr)
+        return 1
+
+    return 0
+
+def convert_input(input_path: Path, output_path: Path, output_merged_path: Path | None) -> int:
+    if input_path.is_file():
+        return convert_owl(input_path, output_path)
+
+    if input_path.is_dir():
+        if output_merged_path is not None:
+            merged_path = output_merged_path
+        else:
+            merged_path = merged_output_path(input_path)
+        if merge_folder(input_path, merged_path) != 0:
+            return 1
+        return convert_owl(merged_path, output_path)
+
+    print(f"Input path is neither a file nor a directory: {input_path}", file=sys.stderr)
+    return 1
 
 def run_jena_command(jena_command: list[str], output_path: Path | None = None) -> int:
     script_dir = Path(__file__).resolve().parent
